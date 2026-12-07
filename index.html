@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Katachi Mosh</title>
+<meta name="claude:search" content="Katachi Mosh is a real-time visual instrument that draws minimal geometric scenes (squares, slabs, bars, outlines, rings, triangles) and breaks them apart with a codec-style datamosh. Press and hold the picture to drop the keyframe and smear it, switch scenes, freeze motion vectors, pick where the mosh is allowed, and set the tempo. It looks like black and white VJ club visuals with macroblock glitches in indigo, mint and magenta. Also known as glitch art, pixel bleed, generative shape visuals.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Martian+Mono:wght@300;500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* One visual world, dark only: the picture is the page, the controls are a thin instrument strip on top. */
+  --void: #050506;
+  --ink: #e9e9e4;
+  --dim: rgba(233, 233, 228, .52);
+  --line: rgba(233, 233, 228, .2);
+  --panel: rgba(8, 8, 10, .78);
+  --hot: #48dcb4;      /* mosh is running */
+  --hold: #6a5cff;     /* vectors frozen */
+  --mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --jp: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", system-ui, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--void);
+  color: var(--ink);
+  font: 500 10px/1.3 var(--mono);
+  letter-spacing: .08em;
+  overflow: hidden;
+  -webkit-user-select: none; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#stage {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  display: block; background: var(--void);
+  image-rendering: pixelated;
+  touch-action: none; cursor: crosshair;
+}
+.hud { position: fixed; z-index: 2; transition: opacity .25s; }
+body.bare .hud:not(#corner) { opacity: 0; pointer-events: none; }
+
+#head { top: 14px; left: 16px; pointer-events: none; display: grid; gap: 6px; mix-blend-mode: difference; }
+#head h1 { margin: 0; font: 700 11px/1 var(--mono); letter-spacing: .32em; }
+#gop { display: flex; gap: 8px; align-items: center; color: var(--dim); font-variant-numeric: tabular-nums; }
+#gop i { width: 7px; height: 7px; background: var(--dim); display: block; }
+#gop.p, #gop.f { color: var(--ink); } #gop.p i, #gop.f i { background: var(--ink); }
+
+#corner { top: 10px; right: 12px; display: flex; gap: 6px; }
+
+button, .seg label {
+  font: inherit; letter-spacing: inherit; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--line);
+  height: 34px; min-width: 34px; padding: 0 10px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  cursor: pointer; border-radius: 0;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+button:hover, .seg label:hover { border-color: var(--ink); }
+button:focus-visible, .seg input:focus-visible + label, input[type=range]:focus-visible {
+  outline: 2px solid var(--ink); outline-offset: 2px;
+}
+button[aria-pressed="true"], .seg input:checked + label { background: var(--ink); color: var(--void); border-color: var(--ink); }
+#bMosh[aria-pressed="true"] { background: var(--hot); border-color: var(--hot); }
+#bFreeze[aria-pressed="true"] { background: var(--hold); border-color: var(--hold); color: var(--ink); }
+button svg { width: 16px; height: 16px; display: block; }
+.icon { padding: 0; width: 34px; }
+
+#dock {
+  left: 0; right: 0; bottom: 0; padding: 12px 16px 14px;
+  display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+  background: linear-gradient(to top, rgba(5,5,6,.82), rgba(5,5,6,0));
+}
+.grp { display: flex; gap: 4px; align-items: center; }
+.seg { display: flex; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label + input + label { border-left: 0; }
+#bTap b { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
+
+#params {
+  left: 16px; bottom: 112px; width: min(300px, calc(100% - 32px));
+  background: var(--panel); border: 1px solid var(--line); padding: 12px 14px;
+  display: grid; gap: 10px;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+#params[hidden] { display: none; }
+.row { display: grid; grid-template-columns: 76px 1fr; gap: 10px; align-items: center; }
+.row label { color: var(--dim); }
+.row small { grid-column: 1 / -1; font: 300 11px/1.5 var(--jp); letter-spacing: 0; color: var(--dim); margin-top: -4px; }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 20px; background: transparent; margin: 0; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 1px; background: var(--dim); }
+input[type=range]::-moz-range-track { height: 1px; background: var(--dim); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 11px; height: 11px; background: var(--ink); margin-top: -5px; border-radius: 0; }
+input[type=range]::-moz-range-thumb { width: 11px; height: 11px; background: var(--ink); border: 0; border-radius: 0; }
+
+#hint {
+  left: 16px; right: 16px; top: 50%; text-align: center; pointer-events: none;
+  font: 300 13px/1.6 var(--jp); letter-spacing: .04em;
+  text-shadow: 0 0 12px var(--void), 0 0 2px var(--void);
+}
+#hint.gone { opacity: 0; }
+#gate {
+  position: fixed; inset: 0; z-index: 5; display: grid; place-content: center; gap: 14px; justify-items: center;
+  background: var(--void); text-align: center; padding: 24px;
+}
+#gate[hidden] { display: none; }
+#gate p { margin: 0; max-width: 34ch; font: 300 13px/1.7 var(--jp); letter-spacing: .02em; color: var(--dim); }
+@media (max-width: 520px) {
+  #params { bottom: 150px; }
+}
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="図形のデータモッシュ映像。押している間キーフレームが落ちる"></canvas>
+
+<div id="head" class="hud">
+  <h1>KATACHI MOSH</h1>
+  <div id="gop"><i></i><span id="gopText">I-FRAME</span></div>
+</div>
+
+<div id="corner" class="hud">
+  <button id="bPause" class="icon" aria-pressed="false" aria-label="一時停止" title="一時停止 (P)">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="3" width="3" height="10" fill="currentColor"/><rect x="9" y="3" width="3" height="10" fill="currentColor"/></svg>
+  </button>
+  <button id="bUi" aria-pressed="false" title="操作パネルを隠す (H)">HIDE</button>
+</div>
+
+<div id="hint" class="hud">押している間、キーフレームが落ちる。<br>そのままドラッグで引きずる。</div>
+
+<div id="params" class="hud" hidden>
+  <div class="row"><label for="pBlock">BLOCK</label><input id="pBlock" type="range" min="0" max="2" step="1" value="1"><small>マクロブロックの大きさ</small></div>
+  <div class="row"><label for="pResid">RESIDUAL</label><input id="pResid" type="range" min="0" max="1" step="0.01" value="0.5"><small>新しい絵がどれだけ染み込むか。0 で純粋な引きずり</small></div>
+  <div class="row"><label for="pChroma">CHROMA</label><input id="pChroma" type="range" min="0" max="1" step="0.01" value="0.45"><small>色差の漏れ。0 でモノクロのまま崩れる</small></div>
+  <div class="row"><label for="pDrift">DRIFT</label><input id="pDrift" type="range" min="0" max="1" step="0.01" value="0.4"><small>図形の無い場所に湧く偽の動きベクトル</small></div>
+  <div class="row"><label for="pDct">TEXTURE</label><input id="pDct" type="range" min="0" max="1" step="0.01" value="0.55"><small>ブロック内のDCT縞・点描</small></div>
+</div>
+
+<div id="dock" class="hud">
+  <div class="grp" id="scenes" role="group" aria-label="シーン">
+    <button class="icon" data-scene="0" aria-pressed="false" aria-label="シーン1 正方形" title="SQUARES (1)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" fill="currentColor"/><rect x="9.5" y="9.5" width="4" height="4" fill="none" stroke="currentColor"/><rect x="10" y="3" width="3" height="3" fill="currentColor"/></svg></button>
+    <button class="icon" data-scene="1" aria-pressed="false" aria-label="シーン2 板" title="SLABS (2)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="3" width="10" height="4" fill="currentColor"/><rect x="5" y="9" width="10" height="4" fill="currentColor"/></svg></button>
+    <button class="icon" data-scene="2" aria-pressed="false" aria-label="シーン3 水平バー" title="BARS (3)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="3" width="9" height="1.5" fill="currentColor"/><rect x="5" y="7" width="10" height="1.5" fill="currentColor"/><rect x="2" y="11" width="6" height="1.5" fill="currentColor"/></svg></button>
+    <button class="icon" data-scene="3" aria-pressed="false" aria-label="シーン4 枠" title="FRAMES (4)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3.5" width="10" height="6" fill="none" stroke="currentColor"/><rect x="7.5" y="7.5" width="7" height="6" fill="none" stroke="currentColor"/></svg></button>
+    <button class="icon" data-scene="4" aria-pressed="false" aria-label="シーン5 輪" title="RINGS (5)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor"/><circle cx="8" cy="8" r="2.5" fill="currentColor"/></svg></button>
+    <button class="icon" data-scene="5" aria-pressed="false" aria-label="シーン6 三角" title="SHARDS (6)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 14.5 13.5h-13z" fill="currentColor"/></svg></button>
+  </div>
+  <div class="grp">
+    <button id="bMosh" aria-pressed="false" title="モッシュを保持 (M)">MOSH</button>
+    <button id="bFreeze" aria-pressed="false" title="動きベクトルを固定して同じ方向に流し続ける (F)">FREEZE</button>
+    <button id="bAuto" aria-pressed="true" title="テンポに合わせて自動演奏 (A)">AUTO</button>
+  </div>
+  <div class="seg" role="radiogroup" aria-label="モッシュの範囲">
+    <input type="radio" name="mask" id="mFull" value="0" checked><label for="mFull" title="画面全体が崩れる">FULL</label>
+    <input type="radio" name="mask" id="mForms" value="1"><label for="mForms" title="崩れた地の上に、いまの図形だけ無傷で載る">FORMS</label>
+    <input type="radio" name="mask" id="mWindow" value="2"><label for="mWindow" title="円・帯・市松などの窓の中だけ崩れる">WINDOW</label>
+  </div>
+  <div class="grp">
+    <button id="bTap" title="タップでテンポを合わせる (T)">TAP <b id="bpm">126</b></button>
+    <button id="bParams" aria-pressed="false" aria-controls="params" title="パラメータ">PARAMS</button>
+  </div>
+</div>
+
+<div id="gate" hidden>
+  <p id="gateText">点滅と速い動きを含む映像です。</p>
+  <button id="bStart">再生する</button>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const cv = $('#stage');
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+if (!gl) {
+  $('#gateText').textContent = 'このブラウザは WebGL2 に対応していないため、映像を表示できません。別のブラウザで開いてください。';
+  $('#bStart').hidden = true; $('#gate').hidden = false;
+  return;
+}
+
+/* ───────────────────────── shaders ───────────────────────── */
+const HASH = `
+float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }`;
+
+// Shapes are instanced quads. The same geometry is drawn twice: once as colour,
+// once as a motion-vector field (how far each fragment moved since last frame).
+const SHAPE_VS = `#version 300 es
+layout(location=0) in vec2 a_corner;
+layout(location=1) in vec4 a_rect;   // cx cy halfW halfH
+layout(location=2) in vec4 a_prev;   // same, one frame ago
+layout(location=3) in vec4 a_col;
+layout(location=4) in vec4 a_style;  // type stroke rot prevRot
+uniform vec2 u_res;
+out vec2 v_local; out vec2 v_half; out vec3 v_col; out vec2 v_vel;
+flat out vec2 v_ts; flat out float v_id;
+void main(){
+  vec2 hs = a_rect.zw;
+  vec2 l = a_corner*(hs+1.);
+  float c = cos(a_style.z), s = sin(a_style.z);
+  vec2 w = vec2(c*l.x - s*l.y, s*l.x + c*l.y);
+  v_vel = (a_rect.xy - a_prev.xy) + a_corner*(hs - a_prev.zw) + (a_style.z - a_style.w)*vec2(-w.y, w.x);
+  v_local = l; v_half = hs; v_col = a_col.rgb; v_ts = a_style.xy; v_id = float(gl_InstanceID);
+  gl_Position = vec4((a_rect.xy + w)/u_res*2.-1., 0., 1.);
+}`;
+const SHAPE_FS = `#version 300 es
+precision highp float;
+uniform int u_mode; uniform float u_frame;
+in vec2 v_local; in vec2 v_half; in vec3 v_col; in vec2 v_vel;
+flat in vec2 v_ts; flat in float v_id;
+out vec4 o;
+${HASH}
+float sdTri(vec2 p, float r){
+  const float k = 1.7320508;
+  p.x = abs(p.x) - r; p.y = p.y + r/k;
+  if (p.x + k*p.y > 0.) p = vec2(p.x - k*p.y, -k*p.x - p.y)/2.;
+  p.x -= clamp(p.x, -2.*r, 0.);
+  return -length(p)*sign(p.y);
+}
+void main(){
+  int t = int(v_ts.x + .5);
+  float d;
+  if (t == 2 || t == 3) d = length(v_local) - v_half.x;
+  else if (t == 5 || t == 6) d = sdTri(v_local, v_half.x*.86);
+  else { vec2 q = abs(v_local) - v_half; d = max(q.x, q.y); }
+  bool outline = (t == 1 || t == 3 || t == 6);
+  if (d > 0. || (outline && d < -v_ts.y)) discard;
+  if (u_mode == 1) { o = vec4(clamp((v_vel/32.*127. + 127.)/255., 0., 1.), 0., 1.); return; }
+  vec3 c = v_col;
+  if (t == 4) c *= .4 + .6*hash(floor(v_local) + v_id*7.3 + floor(u_frame*.5));
+  o = vec4(c, 1.);
+}`;
+
+const QUAD_VS = `#version 300 es
+layout(location=0) in vec2 a_corner;
+void main(){ gl_Position = vec4(a_corner, 0., 1.); }`;
+
+// The codec. Every frame is a P-frame: take what was on screen, move it block by
+// block along the motion vectors, then add the residual (what the new picture
+// needs on top of that prediction). With a clean history this reproduces the
+// scene exactly. Drop a keyframe and the old picture stays, pushed around by the
+// new picture's motion.
+const MOSH_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_fb, u_cur, u_last, u_vel;
+uniform vec2 u_res, u_push;
+uniform vec3 u_ptr;
+uniform float u_frame, u_seed, u_block, u_resid, u_leak, u_drift, u_dct, u_refresh, u_skip;
+uniform int u_win;
+out vec4 o;
+${HASH}
+vec2 mvAt(vec2 p){ return (texture(u_vel, p/u_res).xy*255. - 127.)/127.*32.; }
+float window(vec2 px){
+  if (u_win == 0) return 1.;
+  vec2 d = px - u_res*.5; float s = min(u_res.x, u_res.y);
+  if (u_win == 1) return step(length(d), s*.4);
+  if (u_win == 2) return step(max(abs(d.x), abs(d.y)), s*.34);
+  if (u_win == 3) return step(abs(d.y), u_res.y*.18);
+  if (u_win == 4) { vec2 k = floor(px/(s*.25)); return mod(k.x + k.y, 2.); }
+  if (u_win == 5) return step(px.x/u_res.x, px.y/u_res.y);
+  return step(abs(d.x), u_res.x*.2);
+}
+vec3 tintOf(float h){
+  if (h < .3) return vec3(0.);
+  if (h < .5) return vec3(.55, -.45, .6);
+  if (h < .68) return vec3(-.25, -.3, .7);
+  if (h < .86) return vec3(-.45, .3, .25);
+  return vec3(-.35, .45, -.3);
+}
+void main(){
+  vec2 px = gl_FragCoord.xy; vec2 uv = px/u_res;
+  vec3 cur = texture(u_cur, uv).rgb;
+  if (u_refresh >= 1. || window(px) < .5) { o = vec4(cur, 1.); return; }
+
+  // quadtree-ish block layout, reshuffled every time the mosh starts
+  float b = u_block; float bs = b*4.;
+  if (hash(floor(px/bs) + u_seed) > .34) {
+    bs = b*2.;
+    if (hash(floor(px/bs) + u_seed + 3.7) > .45) {
+      bs = b;
+      if (hash(floor(px/bs) + u_seed + 9.1) > .9) bs = b*.5;
+    }
+  }
+  vec2 cell = floor(px/bs); vec2 bc = (cell + .5)*bs;
+
+  // intra refresh: a block gets a clean copy (used while the picture heals)
+  if (hash(cell + u_frame*.173 + 5.) < u_refresh) { o = vec4(cur, 1.); return; }
+
+  // one vector per block: the strongest of four taps
+  float q = bs*.25;
+  vec2 mv = mvAt(bc + vec2(q, q)), m;
+  m = mvAt(bc + vec2(-q, q));  if (dot(m, m) > dot(mv, mv)) mv = m;
+  m = mvAt(bc + vec2(q, -q));  if (dot(m, m) > dot(mv, mv)) mv = m;
+  m = mvAt(bc + vec2(-q, -q)); if (dot(m, m) > dot(mv, mv)) mv = m;
+
+  // phantom vectors where nothing moves, mostly horizontal
+  if (hash(cell*1.31 + floor(u_seed)*.77) < .45)
+    mv += u_drift*12.*vec2(hash(cell + 11. + u_seed) - .5, (hash(cell + 23. + u_seed) - .5)*.3);
+
+  // the finger drags blocks with it
+  if (u_ptr.z > .5) mv += u_push*smoothstep(1., .2, length(bc - u_ptr.xy)/(min(u_res.x, u_res.y)*.3));
+
+  // whole-pixel vectors, rounded stochastically so slow motion still drags
+  mv = floor(mv + vec2(hash(cell + u_frame*.31), hash(cell.yx + u_frame*.57 + 2.)));
+
+  vec2 src = (px - mv)/u_res;
+  vec3 prev = texture(u_fb, src).rgb;
+  vec3 resid = (cur - texture(u_last, src).rgb)*(1. - u_skip);
+  float mag = dot(abs(resid), vec3(.3333));
+  vec3 c = prev + resid*u_resid*step((1. - u_resid)*.4, mag);
+
+  // residual energy of the 8px transform block, as signed luma
+  vec2 c8 = floor(px/8.); vec2 p8 = (c8 + .5)*8.;
+  vec3 r8 = (texture(u_cur, p8/u_res).rgb - texture(u_last, (p8 - mv)/u_res).rgb)*(1. - u_skip);
+  float e = dot(r8, vec3(.299, .587, .114));
+
+  // a single stray DCT basis function per transform block
+  float tq = floor(u_frame*.5);
+  vec2 f = floor(vec2(hash(c8 + tq*.11), hash(c8.yx + tq*.07 + 4.))*(1. + 7.*hash(c8 + 1.)));
+  vec2 sub = mod(px, 8.) + .5;
+  c += u_dct*e*cos(3.14159*sub.x*f.x/8.)*cos(3.14159*sub.y*f.y/8.)*step(.5, f.x + f.y)*step(hash(c8 + tq*.3 + 7.), .4);
+
+  // chroma error: each block leaks toward one colour-difference direction
+  c += u_leak*abs(e)*tintOf(hash(cell + floor(u_seed*13.)));
+
+  o = vec4(clamp(c, 0., 1.), 1.);
+}`;
+
+const SHOW_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_fb, u_cur; uniform vec2 u_res; uniform float u_forms;
+out vec4 o;
+void main(){
+  vec2 uv = gl_FragCoord.xy/u_res;
+  vec3 c = texture(u_fb, uv).rgb; vec4 s = texture(u_cur, uv);
+  o = vec4(mix(c, s.rgb, s.a*u_forms), 1.);
+}`;
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+    const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+const shapeProg = program(SHAPE_VS, SHAPE_FS);
+const moshProg = program(QUAD_VS, MOSH_FS);
+const showProg = program(QUAD_VS, SHOW_FS);
+
+/* ───────────────────────── geometry + targets ───────────────────────── */
+const MAX = 1024, STRIDE = 16;
+const inst = new Float32Array(MAX*STRIDE);
+const corners = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+const instBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+
+const shapeVao = gl.createVertexArray();
+gl.bindVertexArray(shapeVao);
+gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+for (let i = 0; i < 4; i++) {
+  gl.enableVertexAttribArray(i + 1);
+  gl.vertexAttribPointer(i + 1, 4, gl.FLOAT, false, STRIDE*4, i*16);
+  gl.vertexAttribDivisor(i + 1, 1);
+}
+const quadVao = gl.createVertexArray();
+gl.bindVertexArray(quadVao);
+gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+let W = 0, H = 0, S = 0;
+let T = null; // render targets
+function target() {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { tex, fbo };
+}
+function allocate() {
+  if (T) for (const k in T) { gl.deleteTexture(T[k].tex); gl.deleteFramebuffer(T[k].fbo); }
+  T = { cur: target(), last: target(), vel: target(), fbA: target(), fbB: target() };
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.vel.fbo);
+  gl.clearColor(127/255, 127/255, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+}
+
+/* ───────────────────────── scenes ───────────────────────── */
+const R = Math.random;
+const rnd = (a, b) => a + R()*(b - a);
+const pick = a => a[(R()*a.length) | 0];
+const snap = (v, s) => Math.round(v/s)*s;
+const INK = [.93, .93, .91], COAL = [.03, .03, .035], PAPER = [.9, .9, .88];
+const INDIGO = [.23, .17, .86], VIOLET = [.38, .32, .96], MINT = [.25, .84, .68], PERI = [.6, .66, .95], RED = [.72, .04, .05];
+
+// types: 0 rect, 1 rect outline, 2 disc, 3 ring, 4 grain rect, 5 triangle, 6 triangle outline
+function mk(o) {
+  const s = Object.assign({ x: 0, y: 0, w: 8, h: 8, rot: 0, c: INK, type: 0, stroke: 2 }, o);
+  s.px = s.x; s.py = s.y; s.pw = s.w; s.ph = s.h; s.prot = s.rot;
+  if (s.tx === undefined) { s.tx = s.x; s.ty = s.y; }
+  return s;
+}
+// move a shape without it counting as motion (used for wrap-around)
+function shift(s, dx, dy) { s.x += dx; s.px += dx; s.tx += dx; s.y += dy; s.py += dy; s.ty += dy; }
+
+const SCENES = [
+  function squares() {
+    const inv = R() < .45, fg = inv ? COAL : INK, bg = inv ? PAPER : [.02, .02, .025];
+    const g = Math.max(16, snap(S/12, 8)), cols = Math.ceil(W/g), rows = Math.ceil(H/g);
+    const shapes = [], n = Math.min(700, Math.floor(cols*rows*.5));
+    for (let i = 0; i < n; i++) {
+      const big = R() < .06, ci = (R()*cols) | 0, cj = (R()*rows) | 0;
+      const hs = big ? g*.94 : g*pick([.2, .28, .28, .4, .4, .45]);
+      shapes.push(mk({ x: ci*g + (big ? g : g/2), y: cj*g + (big ? g : g/2), w: hs, h: hs, c: fg,
+        type: R() < .42 ? 1 : 0, stroke: Math.max(2, Math.round(g*.07)) }));
+    }
+    return { name: 'SQUARES', bg, shapes,
+      beat(k) {
+        for (const s of shapes) {
+          if (R() < .1) { const d = pick([[1, 0], [-1, 0], [0, 1], [0, -1]]); s.tx += d[0]*g; s.ty += d[1]*g; }
+          if (R() < .03) s.type ^= 1;
+        }
+        if (k % 4 === 0) { // a whole row or column slides
+          const horiz = R() < .7, line = (R()*(horiz ? rows : cols)) | 0, d = pick([-3, -2, -1, 1, 2, 3])*g;
+          for (const s of shapes) {
+            if (horiz && Math.floor(s.ty/g) === line) s.tx += d;
+            else if (!horiz && Math.floor(s.tx/g) === line) s.ty += d;
+          }
+        }
+      },
+      update() {
+        const gw = cols*g, gh = rows*g;
+        for (const s of shapes) {
+          if (s.tx < 0) shift(s, gw, 0); else if (s.tx >= gw) shift(s, -gw, 0);
+          if (s.ty < 0) shift(s, 0, gh); else if (s.ty >= gh) shift(s, 0, -gh);
+          s.x += (s.tx - s.x)*.32; s.y += (s.ty - s.y)*.32;
+        }
+      } };
+  },
+  function slabs() {
+    const g = Math.max(16, snap(S/9, 8)), shapes = [];
+    for (let i = 0; i < 9; i++)
+      shapes.push(mk({ x: snap(rnd(0, W), g), y: snap(rnd(0, H), g), w: g*pick([1, 1.5, 2, 3]), h: g*pick([.5, .5, 1, 1.5]),
+        type: R() < .22 ? 4 : 0, c: R() < .2 ? [.6, .6, .6] : INK, slab: true }));
+    for (let i = 0; i < 9; i++) {
+      const hs = g*pick([.5, .5, 1]);
+      shapes.push(mk({ x: snap(rnd(0, W), g), y: snap(rnd(0, H), g), w: hs, h: hs, type: 1,
+        stroke: Math.max(2, Math.round(g*.06)), c: R() < .5 ? INK : COAL }));
+    }
+    return { name: 'SLABS', bg: [.015, .015, .018], shapes,
+      beat(k) {
+        if (k % 2) return;
+        for (let i = 0; i < 3; i++) {
+          const s = pick(shapes);
+          if (s.slab || R() < .5) s.tx += pick([-2, -1, 1, 2])*g; else s.ty += pick([-1, 1])*g;
+        }
+      },
+      update() {
+        for (const s of shapes) {
+          const mx = s.w + g, my = s.h + g;
+          if (s.tx < -mx) shift(s, W + 2*mx, 0); else if (s.tx > W + mx) shift(s, -(W + 2*mx), 0);
+          if (s.ty < -my) shift(s, 0, H + 2*my); else if (s.ty > H + my) shift(s, 0, -(H + 2*my));
+          s.x += (s.tx - s.x)*.16; s.y += (s.ty - s.y)*.16;
+        }
+      } };
+  },
+  function bars() {
+    const k = S/400, g = Math.max(16, snap(S/10, 8)), shapes = [];
+    for (let i = 0; i < 46; i++) {
+      const grain = R() < .2;
+      shapes.push(mk({ x: rnd(0, W), y: snap(rnd(0, H), 8), w: rnd(.4, 5)*g, h: Math.max(1, pick([1, 1, 1.5, 2, 3, 5, 9])*k),
+        type: grain ? 4 : 0, c: grain ? pick([INK, [.6, .6, .62]]) : pick([INDIGO, INDIGO, VIOLET, MINT, MINT, INK]),
+        vx: pick([-1, 1])*rnd(.4, 6)*k }));
+    }
+    let boost = 0;
+    return { name: 'BARS', bg: [.03, .03, .045], shapes,
+      beat(n) {
+        if (n % 2) return;
+        for (let i = 0; i < 5; i++) pick(shapes).vx = pick([-1, 1])*rnd(.4, 6)*k;
+        if (n % 8 === 0) boost = 2.5;
+      },
+      update() {
+        boost *= .93;
+        for (const s of shapes) {
+          s.x += s.vx*(1 + boost); s.tx = s.x;
+          if (s.x - s.w > W) shift(s, -(W + 2*s.w), 0); else if (s.x + s.w < 0) shift(s, W + 2*s.w, 0);
+        }
+      } };
+  },
+  function frames() {
+    const k = S/400, g = Math.max(16, snap(S/9, 8)), shapes = [];
+    const add = o => shapes.push(mk(Object.assign({ x: rnd(0, W), y: rnd(0, H), vx: rnd(-.6, .6)*k, vy: rnd(-.4, .4)*k }, o)));
+    if (R() < .35) add({ w: W*.3, h: H*.28, c: RED });
+    for (let i = 0; i < 3; i++) add({ w: rnd(.6, 2.2)*g, h: rnd(.4, 1.2)*g, c: PERI, type: i === 2 ? 4 : 0 });
+    for (let i = 0; i < 7; i++) add({ w: rnd(.8, 4)*g, h: rnd(.5, 2.2)*g, type: 1, stroke: Math.max(1.5, 2*k), c: [.85, .87, .95] });
+    for (const s of shapes) { s.tw = s.w; s.th = s.h; }
+    return { name: 'FRAMES', bg: [.012, .012, .018], shapes,
+      beat(n) {
+        if (n % 2) return;
+        const s = pick(shapes); s.tw = rnd(.6, 4)*g; s.th = rnd(.4, 2.2)*g;
+        if (n % 4 === 0) { const t = pick(shapes); t.tx += pick([-3, -2, 2, 3])*g; t.ty += pick([-1, 0, 1])*g; }
+      },
+      update() {
+        for (const s of shapes) {
+          s.tx += s.vx; s.ty += s.vy;
+          if (s.tx < 0 || s.tx > W) { s.vx *= -1; s.tx = Math.min(W, Math.max(0, s.tx)); }
+          if (s.ty < 0 || s.ty > H) { s.vy *= -1; s.ty = Math.min(H, Math.max(0, s.ty)); }
+          s.x += (s.tx - s.x)*.2; s.y += (s.ty - s.y)*.2;
+          s.w += (s.tw - s.w)*.2; s.h += (s.th - s.h)*.2;
+        }
+      } };
+  },
+  function rings() {
+    const k = S/400, inv = R() < .3, fg = inv ? COAL : INK, bg = inv ? PAPER : [.015, .015, .02];
+    const diag = Math.hypot(W, H), shapes = [];
+    const centres = R() < .5 ? [[W/2, H/2]] : [[W*rnd(.2, .4), H*rnd(.3, .7)], [W*rnd(.6, .8), H*rnd(.3, .7)]];
+    const discs = centres.map(c => mk({ x: c[0], y: c[1], w: 20*k, h: 20*k, type: 2, c: fg, tw: 20*k }));
+    const emit = (c, r) => shapes.push(mk({ x: c[0], y: c[1], w: r, h: r, type: 3, c: fg,
+      stroke: Math.max(1.5, pick([2, 2, 3, 6, 12])*k), sp: rnd(2, 4.2)*k }));
+    for (const c of centres) for (let r = 30*k; r < diag*.6; r += rnd(30, 90)*k) emit(c, r);
+    shapes.push(...discs);
+    return { name: 'RINGS', bg, shapes,
+      beat(n) {
+        if (n % 2) return;
+        for (const c of centres) if (shapes.length < 60) emit(c, 4);
+        for (const d of discs) d.tw = rnd(8, 60)*k;
+      },
+      update() {
+        for (let i = shapes.length - 1; i >= 0; i--) {
+          const s = shapes[i];
+          if (s.type === 3) { s.w += s.sp; s.h = s.w; if (s.w > diag) shapes.splice(i, 1); }
+          else { s.w += (s.tw - s.w)*.25; s.h = s.w; }
+        }
+      } };
+  },
+  function shards() {
+    const k = S/400, g = Math.max(16, snap(S/9, 8)), inv = R() < .5, fg = inv ? COAL : INK, bg = inv ? PAPER : [.02, .02, .025];
+    const shapes = [];
+    const add = o => shapes.push(mk(Object.assign({ x: rnd(0, W), y: rnd(0, H), rot: rnd(0, 6.28), vx: rnd(-.5, .5)*k, vy: rnd(-.5, .5)*k, vr: 0 }, o)));
+    for (let i = 0; i < 2; i++) { const r = rnd(3, 5)*g; add({ w: r, h: r, type: 6, stroke: Math.max(2, 3*k), c: fg, vr: rnd(-.004, .004) }); }
+    for (let i = 0; i < 5; i++) { const r = rnd(1.1, 3.2)*g; add({ w: r, h: r, type: 5, c: i === 0 ? INDIGO : fg, vr: rnd(-.012, .012) }); }
+    for (let i = 0; i < 4; i++) add({ w: rnd(3, 8)*g, h: Math.max(1, k), type: 0, c: fg, rot: pick([0, 1.0472, 2.0944]), vx: rnd(-1.5, 1.5)*k });
+    for (const s of shapes) s.trot = s.rot;
+    return { name: 'SHARDS', bg, shapes,
+      beat(n) {
+        if (n % 2) return;
+        const s = pick(shapes); if (s.type >= 5) s.trot += pick([-1, 1])*1.0472;
+      },
+      update() {
+        for (const s of shapes) {
+          s.trot += s.vr; s.rot += (s.trot - s.rot)*.2;
+          s.x += s.vx; s.y += s.vy; s.tx = s.x; s.ty = s.y;
+          if (s.x < 0 || s.x > W) s.vx *= -1;
+          if (s.y < 0 || s.y > H) s.vy *= -1;
+        }
+      } };
+  },
+];
+
+/* ───────────────────────── state ───────────────────────── */
+const P = { block: 1, resid: .5, chroma: .45, drift: .4, dct: .55 };
+const src = { latch: false, hold: false, auto: false }; // who is asking for mosh
+let scene = null, sceneIdx = 0, auto = true, maskMode = 0, bpm = 126, paused = false;
+let moshOn = false, freeze = false, heal = 0, skip = 0, seed = 1, win = 0, pcount = 0, autoChroma = 1;
+let frame = 0, beatPos = 0, halfIdx = -1, plan = {};
+const ptr = { on: false, x: 0, y: 0, lx: 0, ly: 0, dx: 0, dy: 0 };
+
+function applyMosh(hard) {
+  const want = src.latch || src.hold || src.auto;
+  if (want && !moshOn) { seed = R()*97 + 1; win = maskMode === 2 ? 1 + ((R()*6) | 0) : 0; pcount = 0; heal = 0; }
+  if (!want && moshOn) heal = hard ? 0 : 14;
+  moshOn = want;
+  syncUi();
+}
+function cut(idx) {
+  if (idx === undefined) { do idx = (R()*SCENES.length) | 0; while (idx === sceneIdx); }
+  sceneIdx = idx; scene = SCENES[idx]();
+  if (moshOn || heal > 0) skip = 1; // the keyframe that should have been here is dropped
+  syncUi();
+}
+function setFreeze(v) { freeze = v; syncUi(); }
+
+// AUTO: one small score per bar, on a half-beat grid
+function planBar() {
+  plan = {};
+  const add = (h, f) => (plan[h] = plan[h] || []).push(f);
+  const drop = () => { autoChroma = pick([0, .7, 1, 1.5]); src.auto = true; applyMosh(); cut(); };
+  const off = () => { src.auto = false; applyMosh(true); };
+  add(0, () => { setFreeze(false); off(); });
+  const r = R();
+  if (r < .28) { if (R() < .5) add(0, () => cut()); }
+  else if (r < .6) { const h = pick([2, 4, 4, 5, 6]); add(h, drop); if (h < 6 && R() < .45) add(7, () => setFreeze(true)); }
+  else if (r < .84) { add(0, drop); add(4, () => cut()); add(6, () => setFreeze(true)); }
+  else { for (const h of [0, 2, 4, 6]) add(h, drop); for (const h of [1, 3, 5]) add(h, off); }
+}
+
+/* ───────────────────────── frame ───────────────────────── */
+function bindTex(unit, t, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.uniform1i(loc, unit); }
+
+function step() {
+  frame++;
+  for (const s of scene.shapes) { s.px = s.x; s.py = s.y; s.pw = s.w; s.ph = s.h; s.prot = s.rot; }
+
+  beatPos += bpm/3600;
+  const h = Math.floor(beatPos*2);
+  if (h !== halfIdx) {
+    halfIdx = h;
+    if (auto) { if (h % 8 === 0) planBar(); for (const f of plan[h % 8] || []) f(); }
+    scene.beat(h);
+  }
+  scene.update();
+
+  let n = 0;
+  for (const s of scene.shapes) {
+    if (n >= MAX) break;
+    const o = n*STRIDE;
+    inst[o] = s.x; inst[o + 1] = s.y; inst[o + 2] = s.w; inst[o + 3] = s.h;
+    inst[o + 4] = s.px; inst[o + 5] = s.py; inst[o + 6] = s.pw; inst[o + 7] = s.ph;
+    inst[o + 8] = s.c[0]; inst[o + 9] = s.c[1]; inst[o + 10] = s.c[2]; inst[o + 11] = 1;
+    inst[o + 12] = s.type; inst[o + 13] = s.stroke; inst[o + 14] = s.rot; inst[o + 15] = s.prot;
+    n++;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, n*STRIDE);
+
+  gl.viewport(0, 0, W, H);
+  gl.disable(gl.BLEND);
+
+  // 1. the clean picture, and its motion vectors
+  [T.cur, T.last] = [T.last, T.cur];
+  gl.useProgram(shapeProg.p);
+  gl.bindVertexArray(shapeVao);
+  gl.uniform2f(shapeProg.u.u_res, W, H);
+  gl.uniform1f(shapeProg.u.u_frame, frame % 4096);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.cur.fbo);
+  gl.clearColor(scene.bg[0], scene.bg[1], scene.bg[2], 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.uniform1i(shapeProg.u.u_mode, 0);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  if (!freeze) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.vel.fbo);
+    gl.clearColor(127/255, 127/255, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform1i(shapeProg.u.u_mode, 1);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  }
+
+  // 2. the codec
+  if (!moshOn && heal > 0) heal--;
+  const refresh = moshOn ? 0 : (heal > 0 ? .22 : 1);
+  if (moshOn) pcount++;
+  ptr.dx *= .8; ptr.dy *= .8;
+  const base = S >= 480 ? 16 : 8;
+  const mu = moshProg.u;
+  [T.fbA, T.fbB] = [T.fbB, T.fbA];
+  gl.useProgram(moshProg.p);
+  gl.bindVertexArray(quadVao);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.fbA.fbo);
+  bindTex(0, T.fbB, mu.u_fb); bindTex(1, T.cur, mu.u_cur); bindTex(2, T.last, mu.u_last); bindTex(3, T.vel, mu.u_vel);
+  gl.uniform2f(mu.u_res, W, H);
+  gl.uniform2f(mu.u_push, ptr.dx, ptr.dy);
+  gl.uniform3f(mu.u_ptr, ptr.x, ptr.y, ptr.on ? 1 : 0);
+  gl.uniform1f(mu.u_frame, frame % 4096);
+  gl.uniform1f(mu.u_seed, seed);
+  gl.uniform1f(mu.u_block, base*[.5, 1, 2][P.block]);
+  gl.uniform1f(mu.u_resid, P.resid);
+  gl.uniform1f(mu.u_leak, P.chroma*.18*(src.auto ? autoChroma : 1));
+  gl.uniform1f(mu.u_drift, P.drift);
+  gl.uniform1f(mu.u_dct, P.dct*.7);
+  gl.uniform1f(mu.u_refresh, refresh);
+  gl.uniform1f(mu.u_skip, skip);
+  gl.uniform1i(mu.u_win, win);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  skip = 0;
+
+  // 3. to the screen
+  gl.useProgram(showProg.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  bindTex(0, T.fbA, showProg.u.u_fb); bindTex(1, T.cur, showProg.u.u_cur);
+  gl.uniform2f(showProg.u.u_res, W, H);
+  gl.uniform1f(showProg.u.u_forms, maskMode === 1 ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  if (frame % 4 === 0) readout();
+}
+
+let lastT = 0, acc = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(100, t - lastT); lastT = t;
+  if (paused || !scene) return;
+  acc += dt;
+  let n = 0;
+  while (acc >= 16 && n < 2) { step(); acc -= 16.667; n++; }
+  if (acc > 50) acc = 0;
+}
+
+function resize() {
+  const cw = cv.clientWidth || 640, ch = cv.clientHeight || 360;
+  const k = Math.min(1, 880/Math.max(cw, ch));
+  const w = Math.max(64, Math.round(cw*k)), h = Math.max(64, Math.round(ch*k));
+  if (w === W && h === H) return;
+  W = w; H = h; S = Math.min(W, H);
+  cv.width = W; cv.height = H;
+  allocate();
+  scene = SCENES[sceneIdx]();
+  heal = 0; moshOn = false; applyMosh(true);
+}
+
+/* ───────────────────────── controls ───────────────────────── */
+const gop = $('#gop'), gopText = $('#gopText');
+function readout() {
+  const name = scene ? scene.name : '';
+  if (moshOn || heal > 0) {
+    gop.className = freeze ? 'f' : 'p';
+    gopText.textContent = `P-FRAME ${String(pcount).padStart(4, '0')}${freeze ? ' / MV HOLD' : ''} / ${name}`;
+  } else { gop.className = ''; gopText.textContent = `I-FRAME / ${name}`; }
+}
+function syncUi() {
+  $('#bMosh').setAttribute('aria-pressed', moshOn);
+  $('#bFreeze').setAttribute('aria-pressed', freeze);
+  $('#bAuto').setAttribute('aria-pressed', auto);
+  document.querySelectorAll('#scenes button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.scene === sceneIdx));
+  $('#bpm').textContent = Math.round(bpm);
+}
+function setAuto(v) {
+  auto = v;
+  if (!v) { src.auto = false; plan = {}; applyMosh(); }
+  syncUi();
+}
+function hintOff() { $('#hint').classList.add('gone'); }
+
+// press the picture: drop the keyframe, cut to another scene, drag to smear
+function toStage(e) {
+  const r = cv.getBoundingClientRect();
+  return [(e.clientX - r.left)/r.width*W, H - (e.clientY - r.top)/r.height*H];
+}
+function holdStart() { if (src.hold) return; src.hold = true; applyMosh(); cut(); hintOff(); }
+function holdEnd() { if (!src.hold) return; src.hold = false; ptr.on = false; applyMosh(); }
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId);
+  [ptr.x, ptr.y] = toStage(e); ptr.lx = ptr.x; ptr.ly = ptr.y; ptr.dx = ptr.dy = 0; ptr.on = true;
+  holdStart();
+});
+cv.addEventListener('pointermove', e => {
+  if (!ptr.on) return;
+  [ptr.x, ptr.y] = toStage(e);
+  const lim = v => Math.max(-24, Math.min(24, v));
+  ptr.dx = lim(ptr.dx*.5 + (ptr.x - ptr.lx)); ptr.dy = lim(ptr.dy*.5 + (ptr.y - ptr.ly));
+  ptr.lx = ptr.x; ptr.ly = ptr.y;
+});
+cv.addEventListener('pointerup', holdEnd);
+cv.addEventListener('pointercancel', holdEnd);
+
+$('#scenes').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) { cut(+b.dataset.scene); hintOff(); }
+});
+$('#bMosh').addEventListener('click', () => {
+  if (moshOn && !src.latch) { src.auto = false; src.hold = false; } else src.latch = !src.latch;
+  applyMosh(); hintOff();
+});
+$('#bFreeze').addEventListener('click', () => setFreeze(!freeze));
+$('#bAuto').addEventListener('click', () => setAuto(!auto));
+document.querySelectorAll('input[name=mask]').forEach(r => r.addEventListener('change', () => {
+  maskMode = +r.value;
+  win = moshOn && maskMode === 2 ? 1 + ((R()*6) | 0) : 0;
+}));
+const taps = [];
+function tap() {
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > 2000) taps.length = 0;
+  taps.push(now); if (taps.length > 5) taps.shift();
+  if (taps.length >= 2) {
+    const span = (taps[taps.length - 1] - taps[0])/(taps.length - 1);
+    bpm = Math.max(60, Math.min(200, 60000/span));
+  }
+  beatPos = Math.round(beatPos); // land on the beat
+  syncUi();
+}
+$('#bTap').addEventListener('click', tap);
+$('#bParams').addEventListener('click', () => {
+  const p = $('#params'); p.hidden = !p.hidden; $('#bParams').setAttribute('aria-pressed', !p.hidden);
+});
+for (const [id, key] of [['pBlock', 'block'], ['pResid', 'resid'], ['pChroma', 'chroma'], ['pDrift', 'drift'], ['pDct', 'dct']])
+  $('#' + id).addEventListener('input', e => { P[key] = +e.target.value; });
+function setBare(v) { document.body.classList.toggle('bare', v); $('#bUi').setAttribute('aria-pressed', v); $('#bUi').textContent = v ? 'SHOW' : 'HIDE'; }
+$('#bUi').addEventListener('click', () => setBare(!document.body.classList.contains('bare')));
+function setPaused(v) { paused = v; $('#bPause').setAttribute('aria-pressed', v); }
+$('#bPause').addEventListener('click', () => setPaused(!paused));
+
+addEventListener('keydown', e => {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.matches('input[type=range]') && e.key.startsWith('Arrow')) return;
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '6') { cut(+k - 1); hintOff(); }
+  else if (k === ' ') { e.preventDefault(); holdStart(); }
+  else if (k === 'm') $('#bMosh').click();
+  else if (k === 'f') setFreeze(!freeze);
+  else if (k === 'a') setAuto(!auto);
+  else if (k === 't') tap();
+  else if (k === 'h') $('#bUi').click();
+  else if (k === 'p') setPaused(!paused);
+});
+addEventListener('keyup', e => { if (e.key === ' ') holdEnd(); });
+addEventListener('blur', holdEnd);
+
+/* ───────────────────────── boot ───────────────────────── */
+function start(saved) {
+  if (saved && saved.P) {
+    Object.assign(P, saved.P); bpm = saved.bpm || bpm; sceneIdx = saved.sceneIdx || 0;
+    maskMode = saved.maskMode || 0; auto = saved.auto !== false;
+    $('#pBlock').value = P.block; $('#pResid').value = P.resid; $('#pChroma').value = P.chroma;
+    $('#pDrift').value = P.drift; $('#pDct').value = P.dct;
+    document.querySelector(`input[name=mask][value="${maskMode}"]`).checked = true;
+  }
+  resize();
+  new ResizeObserver(resize).observe(cv);
+  syncUi(); readout();
+  setTimeout(hintOff, 9000);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // flashing, fast-moving picture: wait for a deliberate start
+    paused = true; step(); $('#gate').hidden = false;
+    $('#bStart').addEventListener('click', () => { $('#gate').hidden = true; setPaused(false); });
+  }
+  requestAnimationFrame(t => { lastT = t; loop(t); });
+}
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ P, bpm, sceneIdx, maskMode, auto }));
+if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+})();
+</script>
+</body>
+</html>
