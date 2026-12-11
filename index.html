@@ -404,7 +404,8 @@ function allocate() {
 }
 
 /* ───────────────────────── scenes ───────────────────────── */
-const R = Math.random;
+let rng = Math.random, forceInv = null, offline = false, mono = false;
+const R = () => rng();
 const rnd = (a, b) => a + R()*(b - a);
 const pick = a => a[(R()*a.length) | 0];
 const snap = (v, s) => Math.round(v/s)*s;
@@ -423,7 +424,7 @@ function shift(s, dx, dy) { s.x += dx; s.px += dx; s.tx += dx; s.y += dy; s.py +
 
 const SCENES = [
   function squares() {
-    const inv = R() < .45, fg = inv ? COAL : INK, bg = inv ? PAPER : [.02, .02, .025];
+    const inv = forceInv ?? (R() < .45), fg = inv ? COAL : INK, bg = inv ? PAPER : [.02, .02, .025];
     const g = Math.max(16, snap(S/12, 8)), cols = Math.ceil(W/g), rows = Math.ceil(H/g);
     const shapes = [], n = Math.min(700, Math.floor(cols*rows*.5));
     for (let i = 0; i < n; i++) {
@@ -529,7 +530,7 @@ const SCENES = [
       } };
   },
   function rings() {
-    const k = S/400, inv = R() < .3, fg = inv ? COAL : INK, bg = inv ? PAPER : [.015, .015, .02];
+    const k = S/400, inv = forceInv ?? (R() < .3), fg = inv ? COAL : INK, bg = inv ? PAPER : [.015, .015, .02];
     const diag = Math.hypot(W, H), shapes = [];
     const centres = R() < .5 ? [[W/2, H/2]] : [[W*rnd(.2, .4), H*rnd(.3, .7)], [W*rnd(.6, .8), H*rnd(.3, .7)]];
     const discs = centres.map(c => mk({ x: c[0], y: c[1], w: 20*k, h: 20*k, type: 2, c: fg, tw: 20*k }));
@@ -552,7 +553,7 @@ const SCENES = [
       } };
   },
   function shards() {
-    const k = S/400, g = Math.max(16, snap(S/9, 8)), inv = R() < .5, fg = inv ? COAL : INK, bg = inv ? PAPER : [.02, .02, .025];
+    const k = S/400, g = Math.max(16, snap(S/9, 8)), inv = forceInv ?? (R() < .5), fg = inv ? COAL : INK, bg = inv ? PAPER : [.02, .02, .025];
     const shapes = [];
     const add = o => shapes.push(mk(Object.assign({ x: rnd(0, W), y: rnd(0, H), rot: rnd(0, 6.28), vx: rnd(-.5, .5)*k, vy: rnd(-.5, .5)*k, vr: 0 }, o)));
     for (let i = 0; i < 2; i++) { const r = rnd(3, 5)*g; add({ w: r, h: r, type: 6, stroke: Math.max(2, 3*k), c: fg, vr: rnd(-.004, .004) }); }
@@ -620,7 +621,7 @@ function step() {
   for (const s of scene.shapes) { s.px = s.x; s.py = s.y; s.pw = s.w; s.ph = s.h; s.prot = s.rot; }
 
   beatPos += bpm/3600;
-  const h = Math.floor(beatPos*2);
+  const h = Math.floor(beatPos*2 + 1e-6);
   if (h !== halfIdx) {
     halfIdx = h;
     if (auto) { if (h % 8 === 0) planBar(); for (const f of plan[h % 8] || []) f(); }
@@ -634,7 +635,9 @@ function step() {
     const o = n*STRIDE;
     inst[o] = s.x; inst[o + 1] = s.y; inst[o + 2] = s.w; inst[o + 3] = s.h;
     inst[o + 4] = s.px; inst[o + 5] = s.py; inst[o + 6] = s.pw; inst[o + 7] = s.ph;
-    inst[o + 8] = s.c[0]; inst[o + 9] = s.c[1]; inst[o + 10] = s.c[2]; inst[o + 11] = 1;
+    if (mono) inst[o + 8] = inst[o + 9] = inst[o + 10] = .3*s.c[0] + .59*s.c[1] + .11*s.c[2];
+    else { inst[o + 8] = s.c[0]; inst[o + 9] = s.c[1]; inst[o + 10] = s.c[2]; }
+    inst[o + 11] = 1;
     inst[o + 12] = s.type; inst[o + 13] = s.stroke; inst[o + 14] = s.rot; inst[o + 15] = s.prot;
     n++;
   }
@@ -704,7 +707,7 @@ let lastT = 0, acc = 0;
 function loop(t) {
   requestAnimationFrame(loop);
   const dt = Math.min(100, t - lastT); lastT = t;
-  if (paused || !scene) return;
+  if (paused || !scene || offline) return;
   acc += dt;
   let n = 0;
   while (acc >= 16 && n < 2) { step(); acc -= 16.667; n++; }
@@ -712,6 +715,7 @@ function loop(t) {
 }
 
 function resize() {
+  if (offline) return;
   const cw = cv.clientWidth || 640, ch = cv.clientHeight || 360;
   const k = Math.min(1, 880/Math.max(cw, ch));
   const w = Math.max(64, Math.round(cw*k)), h = Math.max(64, Math.round(ch*k));
@@ -840,6 +844,27 @@ function start(saved) {
   }
   requestAnimationFrame(t => { lastT = t; loop(t); });
 }
+// Offline rendering: a script steps the picture frame by frame and reads each
+// one back, so clips come out frame-exact and repeatable (see render/render.js).
+window.katachi = {
+  begin(o) {
+    offline = true; auto = false; paused = false;
+    let a = o.seed >>> 0;
+    rng = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0)/4294967296; };
+    W = o.w; H = o.h; S = Math.min(W, H); cv.width = W; cv.height = H; allocate();
+    bpm = o.bpm || 120; maskMode = o.mask || 0; mono = !!o.mono; Object.assign(P, o.P || {});
+    frame = 0; beatPos = 0; halfIdx = -1; plan = {}; heal = 0; skip = 0; freeze = false; autoChroma = 1;
+    src.latch = src.hold = src.auto = false; moshOn = false; ptr.on = false;
+    this.cut(o.scene || 0, o.inv);
+  },
+  cut(idx, inv) { forceInv = inv === undefined ? null : inv; cut(idx); forceInv = null; },
+  mosh(on, hard) { src.latch = !!on; applyMosh(!!hard); },
+  freeze(v) { setFreeze(!!v); },
+  set(o) { Object.assign(P, o); },
+  mask(m) { maskMode = m; },
+  frame() { step(); return cv.toDataURL('image/png'); },
+};
+
 const hot = window.claude && window.claude.hot;
 if (hot && hot.snapshot) hot.snapshot(() => ({ P, bpm, sceneIdx, maskMode, auto }));
 if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
